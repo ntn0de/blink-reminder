@@ -98,11 +98,15 @@ struct Quotes {
 class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDelegate {
     var statusItem: NSStatusItem?
     var timer: Timer?
+    var preReminderTimer: Timer?
+    var statusRefreshTimer: Timer?
     var cameraUsageMonitor: Timer?
     var manualPauseResumeTimer: Timer?
+    var nextBreakDate: Date?
     var interval: TimeInterval = 20 * 60 // 20 minutes
     var overlayEnabled: Bool = true // Default to overlay since notifications are flaky
     var overlayWindows: [OverlayWindow] = []
+    var menuBarCharacterWindows: [MenuBarCharacterWindow] = []
     var isManuallyPaused: Bool = false
     var isAutoPausedForVideoCall: Bool = false
     var manualPauseUntil: Date?
@@ -124,6 +128,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             "StrictMode": false,
             "MaxSkipsPerHour": -1, // -1 = Unlimited
             "AutoPauseForCamera": true,
+            "MenuBarCharacterKind": "random",
         ])
         
         // Handle Launch at Login on First Run
@@ -142,6 +147,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         setupMenu()
         requestNotificationPermission()
         startVideoCallMonitoring()
+        startStatusRefreshTimer()
         
         // Add Sleep/Wake Observers
         NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(suspendTimer), name: NSWorkspace.willSleepNotification, object: nil)
@@ -169,6 +175,11 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         timer = nil
         cameraUsageMonitor?.invalidate()
         cameraUsageMonitor = nil
+        preReminderTimer?.invalidate()
+        preReminderTimer = nil
+        statusRefreshTimer?.invalidate()
+        statusRefreshTimer = nil
+        closeMenuBarCharacters()
         manualPauseResumeTimer?.invalidate()
         manualPauseResumeTimer = nil
         
@@ -291,6 +302,18 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         autoPauseItem.state = UserDefaults.standard.bool(forKey: "AutoPauseForCamera") ? .on : .off
         menu.addItem(autoPauseItem)
         
+        let characterMenu = NSMenuItem(title: "Menu Bar Character", action: nil, keyEquivalent: "")
+        let characterSubMenu = NSMenu()
+        let selectedCharacter = UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "random"
+        for (title, value) in [("Random", "random"), ("Cat", "cat"), ("Frog", "frog"), ("Fox", "fox")] {
+            let item = NSMenuItem(title: title, action: #selector(changeMenuBarCharacter(_:)), keyEquivalent: "")
+            item.representedObject = value
+            item.state = selectedCharacter == value ? .on : .off
+            characterSubMenu.addItem(item)
+        }
+        characterMenu.submenu = characterSubMenu
+        menu.addItem(characterMenu)
+        
         menu.addItem(NSMenuItem.separator())
         
         let pauseForMenu = NSMenuItem(title: "Pause For", action: nil, keyEquivalent: "")
@@ -302,6 +325,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         menu.addItem(pauseForMenu)
         
         menu.addItem(NSMenuItem(title: "Pause", action: #selector(togglePause(_:)), keyEquivalent: "p"))
+        menu.addItem(NSMenuItem(title: "Preview Menu Bar Character", action: #selector(previewMenuBarCharacter), keyEquivalent: "c"))
         menu.addItem(NSMenuItem(title: "Trigger Break Now", action: #selector(triggerBreak), keyEquivalent: "b"))
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         
@@ -367,6 +391,12 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         sender.state = !current ? .on : .off
         // Re-evaluate current state immediately
         checkVideoCallState()
+    }
+    
+    @objc func changeMenuBarCharacter(_ sender: NSMenuItem) {
+        guard let value = sender.representedObject as? String else { return }
+        UserDefaults.standard.set(value, forKey: "MenuBarCharacterKind")
+        updateMenuStates()
     }
     
     @objc func pauseFor15Minutes() {
@@ -455,6 +485,26 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
     
+    func formattedRemainingTime(until date: Date) -> String {
+        let remaining = max(0, Int(ceil(date.timeIntervalSinceNow)))
+        if remaining >= 60 {
+            let minutes = remaining / 60
+            let seconds = remaining % 60
+            return seconds == 0 ? "\(minutes) minute\(minutes == 1 ? "" : "s")" : "\(minutes)m \(seconds)s"
+        }
+        return "\(remaining)s"
+    }
+    
+    func startStatusRefreshTimer() {
+        statusRefreshTimer?.invalidate()
+        statusRefreshTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            self?.updateMenuStates()
+        }
+        if let statusRefreshTimer {
+            RunLoop.current.add(statusRefreshTimer, forMode: .common)
+        }
+    }
+    
     func updateMenuStates() {
         guard let menu = statusItem?.menu else { return }
         
@@ -487,6 +537,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         if let strictItem = menu.items.first(where: { $0.title == "Strict Mode" }) {
             strictItem.state = UserDefaults.standard.bool(forKey: "StrictMode") ? .on : .off
         }
+        
+        // Update Character Selection
+        let selectedCharacter = UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "random"
+        if let characterItem = menu.items.first(where: { $0.title == "Menu Bar Character" }), let sub = characterItem.submenu {
+            for item in sub.items {
+                item.state = (item.representedObject as? String == selectedCharacter) ? .on : .off
+            }
+        }
 
         // Update Pause Title
         if let pauseItem = menu.items.first(where: { $0.action == #selector(togglePause(_:)) }) {
@@ -508,6 +566,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
                 } else {
                     statusInfoItem.title = "Status: Paused (Manual)"
                 }
+            } else if let nextBreakDate {
+                statusInfoItem.title = "Status: Running, triggering break in \(formattedRemainingTime(until: nextBreakDate))"
             } else {
                 statusInfoItem.title = "Status: Running"
             }
@@ -517,6 +577,10 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     @objc func suspendTimer() {
         timer?.invalidate()
         timer = nil
+        preReminderTimer?.invalidate()
+        preReminderTimer = nil
+        nextBreakDate = nil
+        closeMenuBarCharacters()
     }
     
     @objc func resumeTimer() {
@@ -538,15 +602,48 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func startTimer() {
         timer?.invalidate()
         timer = nil
+        preReminderTimer?.invalidate()
+        preReminderTimer = nil
+        closeMenuBarCharacters()
         guard !isPaused else { return }
+        nextBreakDate = Date().addingTimeInterval(interval)
         timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
-            self?.triggerBreak()
+            self?.handleScheduledBreak()
         }
         // Add to common runloop modes to ensure it fires even in certain app states
         RunLoop.current.add(timer!, forMode: .common)
+        schedulePreReminderAnimation()
+        updateMenuStates()
+    }
+    
+    func schedulePreReminderAnimation() {
+        preReminderTimer?.invalidate()
+        preReminderTimer = nil
+        let warningDuration: TimeInterval = min(60, max(5, interval))
+        let delay = max(0.1, interval - warningDuration)
+        preReminderTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
+            guard let self, !self.isPaused else { return }
+            self.startMenuBarCharacters(duration: warningDuration)
+        }
+        if let preReminderTimer {
+            RunLoop.current.add(preReminderTimer, forMode: .common)
+        }
+    }
+    
+    @objc func previewMenuBarCharacter() {
+        guard !isPaused else { return }
+        startMenuBarCharacters(duration: 60)
+    }
+    
+    func handleScheduledBreak() {
+        nextBreakDate = Date().addingTimeInterval(interval)
+        triggerBreak()
+        schedulePreReminderAnimation()
+        updateMenuStates()
     }
     
     @objc func triggerBreak() {
+        closeMenuBarCharacters()
         if overlayEnabled {
             showOverlay()
         } else {
@@ -676,9 +773,13 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         if isPaused {
             timer?.invalidate()
             timer = nil
-            // Ensure overlays are dismissed while paused
+            preReminderTimer?.invalidate()
+            preReminderTimer = nil
+            nextBreakDate = nil
+            // Ensure overlays and menu bar characters are dismissed while paused
             overlayWindows.forEach { $0.close() }
             overlayWindows.removeAll()
+            closeMenuBarCharacters()
         } else {
             startTimer()
         }
@@ -750,6 +851,40 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
     }
     
+    func selectedMenuBarCharacterKind() -> PixelCharacterKind? {
+        switch UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "random" {
+        case "cat": return .cat
+        case "frog": return .frog
+        case "fox": return .fox
+        default: return nil
+        }
+    }
+    
+    func startMenuBarCharacters(duration: TimeInterval) {
+        DispatchQueue.main.async {
+            self.closeMenuBarCharacters()
+            for screen in NSScreen.screens {
+                let visibleFrame = screen.visibleFrame
+                let topStripHeight: CGFloat = 120
+                let frame = NSRect(
+                    x: screen.frame.minX,
+                    y: visibleFrame.maxY - topStripHeight + 18,
+                    width: screen.frame.width,
+                    height: topStripHeight
+                )
+                let window = MenuBarCharacterWindow(frame: frame)
+                window.contentView = NSHostingView(rootView: MenuBarCharacterView(duration: duration, selectedKind: self.selectedMenuBarCharacterKind()))
+                window.orderFrontRegardless()
+                self.menuBarCharacterWindows.append(window)
+            }
+        }
+    }
+    
+    func closeMenuBarCharacters() {
+        menuBarCharacterWindows.forEach { $0.close() }
+        menuBarCharacterWindows.removeAll()
+    }
+    
     func sendNotification() {
         let content = UNMutableNotificationContent()
         content.title = "Time to Blink!"
@@ -774,6 +909,409 @@ class OverlayWindow: NSPanel {
         self.isOpaque = false
         self.hasShadow = false
         self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+    }
+}
+
+// MARK: - Menu Bar Character Window
+class MenuBarCharacterWindow: NSPanel {
+    init(frame: NSRect) {
+        super.init(
+            contentRect: frame,
+            styleMask: [.nonactivatingPanel, .borderless],
+            backing: .buffered,
+            defer: false
+        )
+        self.isFloatingPanel = true
+        self.backgroundColor = .clear
+        self.isOpaque = false
+        self.hasShadow = false
+        self.ignoresMouseEvents = true
+        self.level = .statusBar
+        self.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+    }
+}
+
+enum PixelCharacterKind: String, CaseIterable {
+    case cat
+    case frog
+    case fox
+    
+    var spriteFacesLeft: Bool { self != .cat }
+    
+    func rows(pose: Int, eyesClosed: Bool) -> [String] {
+        let eye = eyesClosed ? "X" : "W"
+        switch self {
+        case .cat:
+            // Side-view tabby cat inspired by classic pixel sprite sheets.
+            if pose.isMultiple(of: 2) {
+                return [
+                    "................",
+                    "...........XX...",
+                    "..........XTTX..",
+                    "..XX.....XTTX...",
+                    ".XTTXXXXXTTX....",
+                    "XTTTTTTTTTTXX...",
+                    "XTTX\(eye)TTTTX\(eye)TX...",
+                    ".XTTTTTTTTTX....",
+                    "..XTXTTXTX......",
+                    "...X...X.X......",
+                    "..XX..XX.XX.....",
+                    "................"
+                ]
+            } else {
+                return [
+                    "................",
+                    "...........XX...",
+                    "..........XTTX..",
+                    "...XX....XTTX...",
+                    "..XTTXXXXTTX....",
+                    ".XTTTTTTTTTXX...",
+                    ".XTX\(eye)TTTTX\(eye)TX...",
+                    "..XTTTTTTTTX....",
+                    "...XTXTTXTX.....",
+                    "..XX.X...X......",
+                    ".....XX..XX.....",
+                    "................"
+                ]
+            }
+        case .frog:
+            // Squat frog: wide body, big eyes, springy legs.
+            if pose.isMultiple(of: 2) {
+                return [
+                    "................",
+                    "...XX....XX.....",
+                    "..XGGX..XGGX....",
+                    ".XG\(eye)GXXXXG\(eye)GX...",
+                    ".XGGGGGGGGGGX...",
+                    "XGGGLLLLLLGGGX..",
+                    "XGGLLPPPPLLGGX..",
+                    ".XGGGGGGGGGGX...",
+                    "..XXGXXXXGXX....",
+                    ".XGXX....XXGX...",
+                    "XGX........XGX..",
+                    "................"
+                ]
+            } else {
+                return [
+                    "................",
+                    "...XX....XX.....",
+                    "..XGGX..XGGX....",
+                    ".XG\(eye)GXXXXG\(eye)GX...",
+                    ".XGGGGGGGGGGX...",
+                    "XGGGLLLLLLGGGX..",
+                    "XGGLLPPPPLLGGX..",
+                    ".XGGGGGGGGGGX...",
+                    "..XGGXXXXGGX....",
+                    "...XX....XX.....",
+                    "..XGX....XGX....",
+                    "................"
+                ]
+            }
+        case .fox:
+            // Side-view fox: pointy ears and big cream-tipped tail.
+            if pose.isMultiple(of: 2) {
+                return [
+                    "................",
+                    "....XX..........",
+                    "...XOOX......XX.",
+                    "..XOOOWXXXXXXCCX",
+                    ".XOOX\(eye)OOOOOOCCX",
+                    "XOOOOOOOOOOOCCX.",
+                    ".XOOOCCCCOOOX...",
+                    "..XOOOOOOOOX....",
+                    "...XOXOOXOX.....",
+                    "..XX.X..X.XX....",
+                    "................",
+                    "................"
+                ]
+            } else {
+                return [
+                    "................",
+                    "....XX..........",
+                    "...XOOX.....XX..",
+                    "..XOOOWXXXXXCCX.",
+                    ".XOOX\(eye)OOOOOCCX.",
+                    "XOOOOOOOOOOCCX..",
+                    ".XOOOCCCCOOX....",
+                    "..XOOOOOOOX.....",
+                    "...XOXOOXOX.....",
+                    "....XX..XX......",
+                    "...XX....XX.....",
+                    "................"
+                ]
+            }
+        }
+    }
+}
+
+struct PixelSpriteView: View {
+    let kind: PixelCharacterKind
+    let pose: Int
+    let facingLeft: Bool
+    let eyesClosed: Bool
+    let isHanging: Bool
+    
+    private let pixelSize: CGFloat = 3
+    private let gap: CGFloat = 0
+    
+    var body: some View {
+        Group {
+            if let image = spriteImage() {
+                Image(nsImage: image)
+                    .interpolation(.none)
+                    .resizable()
+                    .scaledToFit()
+                    .frame(width: spriteSize.width, height: spriteSize.height)
+            } else {
+                let rows = kind.rows(pose: pose, eyesClosed: eyesClosed)
+                VStack(spacing: gap) {
+                    ForEach(rows.indices, id: \.self) { rowIndex in
+                        let pixels = Array(rows[rowIndex])
+                        HStack(spacing: gap) {
+                            ForEach(pixels.indices, id: \.self) { columnIndex in
+                                Rectangle()
+                                    .fill(color(for: pixels[columnIndex]))
+                                    .frame(width: pixelSize, height: pixelSize)
+                                    .opacity(pixels[columnIndex] == "." ? 0 : 1)
+                            }
+                        }
+                    }
+                }
+                .padding(2)
+                .background(Color.white.opacity(0.001))
+                .scaleEffect(x: facingLeft == kind.spriteFacesLeft ? 1 : -1, y: 1)
+            }
+        }
+        .drawingGroup(opaque: false, colorMode: .nonLinear)
+    }
+    
+    private var spriteSize: CGSize {
+        switch kind {
+        case .cat: return CGSize(width: 42, height: 42)
+        case .frog: return CGSize(width: 48, height: 48)
+        case .fox: return CGSize(width: 74, height: 52)
+        }
+    }
+    
+    private var frameCount: Int {
+        switch kind {
+        case .cat: return 9
+        case .frog: return 6
+        case .fox: return 20
+        }
+    }
+    
+    private func spriteImage() -> NSImage? {
+        let frame = pose % frameCount
+        let direction = facingLeft ? "left" : "right"
+        let name = String(format: "%@_%@_%02d", kind.rawValue, direction, frame)
+        guard let url = Bundle.main.url(forResource: name, withExtension: "png", subdirectory: "Sprites") else {
+            return nil
+        }
+        return NSImage(contentsOf: url)
+    }
+    
+    private func color(for pixel: Character) -> Color {
+        switch pixel {
+        case "X": return Color(red: 0.07, green: 0.05, blue: 0.04)
+        case "T": return Color(red: 0.72, green: 0.48, blue: 0.30)
+        case "O": return Color(red: 0.95, green: 0.42, blue: 0.12)
+        case "C": return Color(red: 1.00, green: 0.83, blue: 0.52)
+        case "G": return Color(red: 0.23, green: 0.70, blue: 0.22)
+        case "L": return Color(red: 0.55, green: 0.92, blue: 0.38)
+        case "W": return .white
+        case "P": return Color(red: 1.00, green: 0.46, blue: 0.62)
+        default: return .clear
+        }
+    }
+}
+
+struct MenuBarCharacterView: View {
+    let duration: TimeInterval
+    let selectedKind: PixelCharacterKind?
+    private let characterKinds = PixelCharacterKind.allCases
+    
+    @State private var characterKind = PixelCharacterKind.allCases.randomElement() ?? .cat
+    @State private var x: CGFloat = 0
+    @State private var y: CGFloat = 34
+    @State private var rotation: Double = 0
+    @State private var scale: CGFloat = 0.9
+    @State private var actionYOffset: CGFloat = 0
+    @State private var stretchX: CGFloat = 1
+    @State private var squashY: CGFloat = 1
+    @State private var opacity: Double = 0
+    @State private var pose = 0
+    @State private var facingLeft = true
+    @State private var eyesClosed = false
+    @State private var isHanging = false
+    @State private var isActive = true
+    @State private var startedAt = Date()
+    
+    var body: some View {
+        GeometryReader { geometry in
+            PixelSpriteView(kind: characterKind, pose: pose, facingLeft: facingLeft, eyesClosed: eyesClosed, isHanging: isHanging)
+                .scaleEffect(scale)
+                .shadow(color: .black.opacity(0.28), radius: 0, x: 2, y: 2)
+                .position(x: x, y: y + gaitBounce + actionYOffset)
+                .opacity(opacity)
+                .onAppear {
+                    characterKind = selectedKind ?? (characterKinds.randomElement() ?? .cat)
+                    startedAt = Date()
+                    x = max(24, geometry.size.width - 34)
+                    y = 34
+                    withAnimation(.easeIn(duration: 0.2)) {
+                        opacity = 1
+                    }
+                    startSpriteLoop()
+                    scheduleNextMove(in: geometry.size)
+                }
+                .onDisappear {
+                    isActive = false
+                }
+        }
+        .allowsHitTesting(false)
+    }
+    
+    private var gaitBounce: CGFloat {
+        0
+    }
+    
+    private func startSpriteLoop() {
+        guard isActive else { return }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16) {
+            guard isActive else { return }
+            pose += 1
+            if !eyesClosed && Double.random(in: 0...1) < 0.08 {
+                blinkEyes()
+            }
+            startSpriteLoop()
+        }
+    }
+    
+    private func blinkEyes() {
+        eyesClosed = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.14) {
+            eyesClosed = false
+        }
+    }
+    
+    private enum AnimalAction {
+        case catScamper
+        case catPounce
+        case frogLeap
+        case foxTrot
+        case foxRoll
+    }
+    
+    private func perform(_ action: AnimalAction, duration: Double) {
+        switch action {
+        case .catScamper:
+            actionYOffset = 0
+        case .catPounce:
+            withAnimation(.easeOut(duration: duration * 0.45)) {
+                actionYOffset = -18
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration * 0.45) {
+                withAnimation(.easeIn(duration: duration * 0.45)) {
+                    actionYOffset = 0
+                }
+            }
+        case .frogLeap:
+            withAnimation(.easeOut(duration: duration * 0.45)) {
+                actionYOffset = -30
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + duration * 0.45) {
+                withAnimation(.easeIn(duration: duration * 0.45)) {
+                    actionYOffset = 0
+                }
+            }
+        case .foxTrot:
+            actionYOffset = 0
+        case .foxRoll:
+            // No rotation/shape morphing; use fox run frames as a quick playful dash instead.
+            actionYOffset = 0
+        }
+    }
+    
+    private func scheduleNextMove(in size: CGSize) {
+        guard isActive else { return }
+        let elapsed = Date().timeIntervalSince(startedAt)
+        guard elapsed < duration else {
+            withAnimation(.easeOut(duration: 0.25)) {
+                opacity = 0
+            }
+            return
+        }
+        
+        let progress = max(0, min(1, elapsed / max(duration, 1)))
+        let groundY: CGFloat = 36
+        let targetX: CGFloat
+        let targetY: CGFloat
+        let targetRotation: Double
+        let nextIsHanging: Bool
+        let moveDuration: Double
+        let pause: Double
+        let animalAction: AnimalAction
+        
+        switch characterKind {
+        case .cat:
+            // Cat: fast playful stalking, pouncing, quick tail-flick pauses.
+            let mostlyLeft = Double.random(in: 0...1) < 0.75
+            let stride = CGFloat.random(in: 80...210) * (mostlyLeft ? -1 : 1)
+            targetX = max(24, min(size.width - 24, x + stride))
+            targetY = groundY
+            targetRotation = 0
+            nextIsHanging = false
+            moveDuration = Double.random(in: 0.32...0.68)
+            pause = Double.random(in: 0.04...0.28)
+            animalAction = Double.random(in: 0...1) < 0.45 ? .catPounce : .catScamper
+            if Double.random(in: 0...1) < 0.30 { blinkEyes() }
+        case .frog:
+            // Frog: crouch, spring up in an arc, land and pause.
+            let stride = CGFloat.random(in: 70...155) * (Bool.random() ? -1 : 1)
+            targetX = max(24, min(size.width - 24, x + stride))
+            targetY = groundY
+            targetRotation = 0
+            nextIsHanging = false
+            moveDuration = Double.random(in: 0.58...0.95)
+            pause = Double.random(in: 0.35...0.85)
+            animalAction = .frogLeap
+        case .fox:
+            // Fox: sneaky trot with rare playful dash, all landing back on the bar.
+            let wantsRoll = Double.random(in: 0...1) < 0.28
+            if Double.random(in: 0...1) < 0.22 {
+                targetX = (size.width / 2) + CGFloat.random(in: -90...90)
+            } else {
+                let drift = size.width * CGFloat(1 - progress)
+                targetX = max(24, min(size.width - 24, drift + CGFloat.random(in: -130...90)))
+            }
+            targetY = groundY
+            targetRotation = 0
+            nextIsHanging = false
+            moveDuration = wantsRoll ? Double.random(in: 0.62...0.9) : Double.random(in: 0.75...1.25)
+            pause = wantsRoll ? Double.random(in: 0.25...0.5) : Double.random(in: 0.05...0.35)
+            animalAction = wantsRoll ? .foxRoll : .foxTrot
+        }
+        
+        facingLeft = targetX < x
+        let targetScale = CGFloat(0.9 + (progress * 1.2) + Double.random(in: -0.03...0.06))
+        isHanging = nextIsHanging
+        perform(animalAction, duration: moveDuration)
+        
+        withAnimation(.linear(duration: moveDuration)) {
+            x = targetX
+            y = targetY
+            rotation = targetRotation
+            scale = targetScale
+        }
+        
+        if selectedKind == nil && Double.random(in: 0...1) < 0.05 {
+            characterKind = characterKinds.randomElement() ?? characterKind
+        }
+        
+        DispatchQueue.main.asyncAfter(deadline: .now() + moveDuration + pause) {
+            scheduleNextMove(in: size)
+        }
     }
 }
 

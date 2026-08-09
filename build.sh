@@ -50,6 +50,12 @@ if [ -f "BlinkReminder.icns" ]; then
     cp "BlinkReminder.icns" "$RESOURCES/AppIcon.icns"
 fi
 
+# Copy bundled sprite frames
+if [ -d "Resources/Sprites" ]; then
+    mkdir -p "$RESOURCES/Sprites"
+    cp Resources/Sprites/*.png "$RESOURCES/Sprites/"
+fi
+
 # Create Info.plist
 cat > "$CONTENTS/Info.plist" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>

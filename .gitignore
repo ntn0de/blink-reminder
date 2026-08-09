@@ -1,6 +1,7 @@
 BlinkReminder.app/
 .DS_Store
 *.png
+!Resources/Sprites/*.png
 *.icns
 BlinkReminder.iconset/
 app.log
