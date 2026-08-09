@@ -863,17 +863,22 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func startMenuBarCharacters(duration: TimeInterval) {
         DispatchQueue.main.async {
             self.closeMenuBarCharacters()
+            let iconX: CGFloat? = self.statusItem?.button.flatMap { button in
+                guard let window = button.window else { return nil }
+                return window.convertToScreen(button.convert(button.bounds, to: nil)).midX
+            }
             for screen in NSScreen.screens {
                 let visibleFrame = screen.visibleFrame
-                let topStripHeight: CGFloat = 120
+                let startX = iconX.flatMap { screen.frame.minX...screen.frame.maxX ~= $0 ? $0 - screen.frame.minX : nil }
+                    ?? screen.frame.width * 0.75
                 let frame = NSRect(
                     x: screen.frame.minX,
-                    y: visibleFrame.maxY - topStripHeight + 18,
+                    y: visibleFrame.maxY,
                     width: screen.frame.width,
-                    height: topStripHeight
+                    height: screen.frame.maxY - visibleFrame.maxY
                 )
                 let window = MenuBarCharacterWindow(frame: frame)
-                window.contentView = NSHostingView(rootView: MenuBarCharacterView(duration: duration, selectedKind: self.selectedMenuBarCharacterKind()))
+                window.contentView = NSHostingView(rootView: MenuBarCharacterView(duration: duration, selectedKind: self.selectedMenuBarCharacterKind(), startX: startX))
                 window.orderFrontRegardless()
                 self.menuBarCharacterWindows.append(window)
             }
@@ -1129,13 +1134,13 @@ struct PixelSpriteView: View {
 struct MenuBarCharacterView: View {
     let duration: TimeInterval
     let selectedKind: PixelCharacterKind?
+    let startX: CGFloat
     private let characterKinds = PixelCharacterKind.allCases
     
     @State private var characterKind = PixelCharacterKind.allCases.randomElement() ?? .cat
     @State private var x: CGFloat = 0
-    @State private var y: CGFloat = 34
+    @State private var y: CGFloat = 12
     @State private var rotation: Double = 0
-    @State private var scale: CGFloat = 0.9
     @State private var actionYOffset: CGFloat = 0
     @State private var stretchX: CGFloat = 1
     @State private var squashY: CGFloat = 1
@@ -1150,15 +1155,15 @@ struct MenuBarCharacterView: View {
     var body: some View {
         GeometryReader { geometry in
             PixelSpriteView(kind: characterKind, pose: pose, facingLeft: facingLeft, eyesClosed: eyesClosed, isHanging: isHanging)
-                .scaleEffect(scale)
+                .scaleEffect(0.55)
                 .shadow(color: .black.opacity(0.28), radius: 0, x: 2, y: 2)
                 .position(x: x, y: y + gaitBounce + actionYOffset)
                 .opacity(opacity)
                 .onAppear {
                     characterKind = selectedKind ?? (characterKinds.randomElement() ?? .cat)
                     startedAt = Date()
-                    x = max(24, geometry.size.width - 34)
-                    y = 34
+                    x = max(0, min(geometry.size.width, startX))
+                    y = geometry.size.height / 2
                     withAnimation(.easeIn(duration: 0.2)) {
                         opacity = 1
                     }
@@ -1197,7 +1202,6 @@ struct MenuBarCharacterView: View {
     
     private enum AnimalAction {
         case catScamper
-        case catPounce
         case frogLeap
         case foxTrot
         case foxRoll
@@ -1207,15 +1211,6 @@ struct MenuBarCharacterView: View {
         switch action {
         case .catScamper:
             actionYOffset = 0
-        case .catPounce:
-            withAnimation(.easeOut(duration: duration * 0.45)) {
-                actionYOffset = -18
-            }
-            DispatchQueue.main.asyncAfter(deadline: .now() + duration * 0.45) {
-                withAnimation(.easeIn(duration: duration * 0.45)) {
-                    actionYOffset = 0
-                }
-            }
         case .frogLeap:
             withAnimation(.easeOut(duration: duration * 0.45)) {
                 actionYOffset = -30
@@ -1244,7 +1239,9 @@ struct MenuBarCharacterView: View {
         }
         
         let progress = max(0, min(1, elapsed / max(duration, 1)))
-        let groundY: CGFloat = 36
+        let groundY = size.height / 2
+        let minX = size.width * 0.25
+        let maxX = size.width * 0.75
         let targetX: CGFloat
         let targetY: CGFloat
         let targetRotation: Double
@@ -1255,21 +1252,21 @@ struct MenuBarCharacterView: View {
         
         switch characterKind {
         case .cat:
-            // Cat: fast playful stalking, pouncing, quick tail-flick pauses.
-            let mostlyLeft = Double.random(in: 0...1) < 0.75
-            let stride = CGFloat.random(in: 80...210) * (mostlyLeft ? -1 : 1)
-            targetX = max(24, min(size.width - 24, x + stride))
+            // Cat: slowly pace from edge to edge with long, lazy pauses.
+            let movingLeft = x <= minX ? false : x >= maxX ? true : facingLeft
+            let stride = CGFloat.random(in: 40...90) * (movingLeft ? -1 : 1)
+            targetX = max(minX, min(maxX, x + stride))
             targetY = groundY
             targetRotation = 0
             nextIsHanging = false
-            moveDuration = Double.random(in: 0.32...0.68)
-            pause = Double.random(in: 0.04...0.28)
-            animalAction = Double.random(in: 0...1) < 0.45 ? .catPounce : .catScamper
+            moveDuration = Double.random(in: 2...3.5)
+            pause = Double.random(in: 0.6...1.5)
+            animalAction = .catScamper
             if Double.random(in: 0...1) < 0.30 { blinkEyes() }
         case .frog:
             // Frog: crouch, spring up in an arc, land and pause.
             let stride = CGFloat.random(in: 70...155) * (Bool.random() ? -1 : 1)
-            targetX = max(24, min(size.width - 24, x + stride))
+            targetX = max(minX, min(maxX, x + stride))
             targetY = groundY
             targetRotation = 0
             nextIsHanging = false
@@ -1280,10 +1277,10 @@ struct MenuBarCharacterView: View {
             // Fox: sneaky trot with rare playful dash, all landing back on the bar.
             let wantsRoll = Double.random(in: 0...1) < 0.28
             if Double.random(in: 0...1) < 0.22 {
-                targetX = (size.width / 2) + CGFloat.random(in: -90...90)
+                targetX = max(minX, min(maxX, (size.width / 2) + CGFloat.random(in: -90...90)))
             } else {
                 let drift = size.width * CGFloat(1 - progress)
-                targetX = max(24, min(size.width - 24, drift + CGFloat.random(in: -130...90)))
+                targetX = max(minX, min(maxX, drift + CGFloat.random(in: -130...90)))
             }
             targetY = groundY
             targetRotation = 0
@@ -1294,15 +1291,14 @@ struct MenuBarCharacterView: View {
         }
         
         facingLeft = targetX < x
-        let targetScale = CGFloat(0.9 + (progress * 1.2) + Double.random(in: -0.03...0.06))
         isHanging = nextIsHanging
         perform(animalAction, duration: moveDuration)
         
-        withAnimation(.linear(duration: moveDuration)) {
+        let movementAnimation: Animation = characterKind == .cat ? .easeInOut(duration: moveDuration) : .linear(duration: moveDuration)
+        withAnimation(movementAnimation) {
             x = targetX
             y = targetY
             rotation = targetRotation
-            scale = targetScale
         }
         
         if selectedKind == nil && Double.random(in: 0...1) < 0.05 {
