@@ -18,54 +18,19 @@ struct BlinkReminderApp: App {
 }
 
 struct Quotes {
-    static let english = [
-        "Look at something 20 feet away.",
-        "Take a deep breath and relax.",
-        "Blink often to keep your eyes hydrated.",
-        "Stretch your neck and shoulders.",
-        "Drink some water.",
-        "Your eyes need rest to stay sharp.",
-        "Focus on something distant.",
-        "Relax your jaw and shoulders.",
-        "Give your mind a moment of silence.",
-        "Stare out the window and pretend you're in a music video.",
-        "Your monitor misses you, but it needs space.",
-        "A quick blink is a tiny nap for your eyes.",
-        "Hydrate before you dy-drate! (Wait, just drink water).",
-        "The pixels will be here when you get back.",
-        "Is that a bird? Is that a plane? No, it's just a break.",
-        "If you can read this, you're not looking 20 feet away!",
-        "Rumor has it, blinking makes you 1% more awesome.",
-        "Stretch like a cat. No one is watching. Probably."
-    ]
-    
-    static let hindi = [
-        "Tension nahi lene ka, break lene ka!",
-        "Ae Circuit, isko bol break lene ko!",
-        "Bhidu, aankhein hai toh jahaan hai. Relax kar!",
-        "Load nahi lene ka, mast rehne ka.",
-        "Kya re bhidu, thak gaya kya?",
-        "Jadoo ki jhappi... for your eyes.",
-        "All Izz Well!",
-        "Utha le re baba, utha le... mereko nahi, is laptop ko utha le!",
-        "Yeh Baburao ka style hai! Break toh banta hai.",
-        "Dene wala jab bhi deta, deta chappar faad ke... toh break bhi chappar faad ke le!",
-        "Khopdi tod saale ka! Break nahi lega toh?",
-        "Mast joke maara re! Ab break le."
-    ]
-    
-    static let nepali = [
-        "Sathi, aankha ko jyoti nai thulo kura ho. Ekchin aaram gara.",
-        "Mero naam Rajesh Hamal, ra ma bhanchu: Break leu!",
-        "Herne katha hoina, herne byatha ho. Aankha lai aaram deu!",
-        "Eh... aankha dukhyo bhane maile ke garne? Break leu na!",
-        "Aankha futla hai! Ekchin aaram garnu pardaina?",
-        "Tyo monitor lai katti hereko? Maile ta break liye hai!",
-        "Namaste! Sanchai hunuhuncha? Aankha lai ali aaram chaincha hai.",
-        "Desh banauna gaaro cha, tara aankha jogauna sajilo cha. Break linus!",
-        "Gaaun ma huda ta hariyali herinthyo, yaha ta screen matra. Ekchin baaira herau!"
-    ]
-    
+    private static let bundled: [String: [String]] = {
+        guard let url = Bundle.main.url(forResource: "quotes", withExtension: "json"),
+              let data = try? Data(contentsOf: url),
+              let quotes = try? JSONDecoder().decode([String: [String]].self, from: data) else {
+            return [:]
+        }
+        return quotes
+    }()
+
+    static let english = bundled["english"] ?? ["Look at something 20 feet away."]
+    static let hindi = bundled["hindi"] ?? english
+    static let nepali = bundled["nepali"] ?? english
+
     static func getActiveQuotes() -> [String] {
         let defaults = UserDefaults.standard
         // Defaults: English enabled, others disabled if not set.
@@ -128,7 +93,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
             "StrictMode": false,
             "MaxSkipsPerHour": -1, // -1 = Unlimited
             "AutoPauseForCamera": true,
-            "MenuBarCharacterKind": "random",
+            "MenuBarCharacterKind": "off",
         ])
         
         // Handle Launch at Login on First Run
@@ -304,8 +269,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         
         let characterMenu = NSMenuItem(title: "Menu Bar Character", action: nil, keyEquivalent: "")
         let characterSubMenu = NSMenu()
-        let selectedCharacter = UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "random"
-        for (title, value) in [("Random", "random"), ("Cat", "cat"), ("Frog", "frog"), ("Fox", "fox")] {
+        let selectedCharacter = UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "off"
+        for (title, value) in [("Off", "off"), ("Random", "random"), ("Cat", "cat"), ("Frog", "frog"), ("Fox", "fox")] {
             let item = NSMenuItem(title: title, action: #selector(changeMenuBarCharacter(_:)), keyEquivalent: "")
             item.representedObject = value
             item.state = selectedCharacter == value ? .on : .off
@@ -325,7 +290,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         menu.addItem(pauseForMenu)
         
         menu.addItem(NSMenuItem(title: "Pause", action: #selector(togglePause(_:)), keyEquivalent: "p"))
-        menu.addItem(NSMenuItem(title: "Preview Menu Bar Character", action: #selector(previewMenuBarCharacter), keyEquivalent: "c"))
+        let characterPreview = NSMenuItem(title: "Preview Menu Bar Character", action: #selector(previewMenuBarCharacter), keyEquivalent: "c")
+        characterPreview.isHidden = selectedCharacter == "off"
+        menu.addItem(characterPreview)
         menu.addItem(NSMenuItem(title: "Trigger Break Now", action: #selector(triggerBreak), keyEquivalent: "b"))
         menu.addItem(NSMenuItem(title: "Quit", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         
@@ -396,6 +363,8 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     @objc func changeMenuBarCharacter(_ sender: NSMenuItem) {
         guard let value = sender.representedObject as? String else { return }
         UserDefaults.standard.set(value, forKey: "MenuBarCharacterKind")
+        closeMenuBarCharacters()
+        schedulePreReminderAnimation()
         updateMenuStates()
     }
     
@@ -539,12 +508,14 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
         }
         
         // Update Character Selection
-        let selectedCharacter = UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "random"
+        let selectedCharacter = UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "off"
         if let characterItem = menu.items.first(where: { $0.title == "Menu Bar Character" }), let sub = characterItem.submenu {
             for item in sub.items {
                 item.state = (item.representedObject as? String == selectedCharacter) ? .on : .off
             }
         }
+
+        menu.items.first(where: { $0.action == #selector(previewMenuBarCharacter) })?.isHidden = selectedCharacter == "off"
 
         // Update Pause Title
         if let pauseItem = menu.items.first(where: { $0.action == #selector(togglePause(_:)) }) {
@@ -619,8 +590,9 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func schedulePreReminderAnimation() {
         preReminderTimer?.invalidate()
         preReminderTimer = nil
+        guard !isPaused, UserDefaults.standard.string(forKey: "MenuBarCharacterKind") != "off" else { return }
         let warningDuration: TimeInterval = min(60, max(5, interval))
-        let delay = max(0.1, interval - warningDuration)
+        let delay = max(0.1, (nextBreakDate?.timeIntervalSinceNow ?? interval) - warningDuration)
         preReminderTimer = Timer.scheduledTimer(withTimeInterval: delay, repeats: false) { [weak self] _ in
             guard let self, !self.isPaused else { return }
             self.startMenuBarCharacters(duration: warningDuration)
@@ -852,7 +824,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     }
     
     func selectedMenuBarCharacterKind() -> PixelCharacterKind? {
-        switch UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "random" {
+        switch UserDefaults.standard.string(forKey: "MenuBarCharacterKind") ?? "off" {
         case "cat": return .cat
         case "frog": return .frog
         case "fox": return .fox
@@ -863,6 +835,7 @@ class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCenterDele
     func startMenuBarCharacters(duration: TimeInterval) {
         DispatchQueue.main.async {
             self.closeMenuBarCharacters()
+            guard UserDefaults.standard.string(forKey: "MenuBarCharacterKind") != "off" else { return }
             let iconX: CGFloat? = self.statusItem?.button.flatMap { button in
                 guard let window = button.window else { return nil }
                 return window.convertToScreen(button.convert(button.bounds, to: nil)).midX

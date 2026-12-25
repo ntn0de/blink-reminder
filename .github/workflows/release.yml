@@ -1,52 +1,53 @@
-name: Release Build
+name: macOS Release
 
 on:
   push:
     tags:
-      - 'v*' # Triggers on tags like v1.0, v2.1.3, etc.
+      - 'v*'
+
+permissions:
+  contents: read
 
 jobs:
-  build-and-release:
+  macos:
     runs-on: macos-latest
-    permissions:
-      contents: write # Needed to create releases
-
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Build Application
-        run: |
-          chmod +x build.sh
-          # Extract version from tag (remove 'v' prefix)
-          VERSION=${GITHUB_REF_NAME#v}
-          echo "Building version: $VERSION"
-          ./build.sh "$VERSION"
-
-      - name: Create Distribution Zip
+      - uses: actions/checkout@v4
+      - name: Validate shared assets
+        run: python3 -m unittest discover -s tests -v
+      - name: Build macOS application
+        run: ./build.sh "${GITHUB_REF_NAME#v}"
+      - name: Package macOS application
         run: |
           zip -r BlinkReminder.zip BlinkReminder.app
-          
-      - name: Calculate SHA256
-        id: shasum
-        run: |
-          sha=$(shasum -a 256 BlinkReminder.zip | awk '{print $1}')
-          echo "SHA256: $sha"
-          echo "sha=$sha" >> $GITHUB_OUTPUT
-
-      - name: Create Release
-        uses: softprops/action-gh-release@v1
+          shasum -a 256 BlinkReminder.zip > BlinkReminder-macos.sha256
+      - uses: actions/upload-artifact@v4
         with:
-          files: BlinkReminder.zip
+          name: macos-release
+          path: |
+            BlinkReminder.zip
+            BlinkReminder-macos.sha256
+
+  release:
+    needs: macos
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: macos-release
+          path: release
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
           body: |
-            ## BlinkReminder Release ${{ github.ref_name }}
-            
-            ### SHA256 Checksum
-            ```
-            ${{ steps.shasum.outputs.sha }}
-            ```
-            
-            Use this SHA256 to update your Homebrew Cask.
+            ## BlinkReminder for macOS ${{ github.ref_name }}
+
+            Download `BlinkReminder.zip` (Apple Silicon).
+
+            SHA256 is included in `BlinkReminder-macos.sha256` for updating the Homebrew cask.
+
+            The app is ad-hoc signed, not notarized; macOS may show a security warning.
           draft: false
           prerelease: false
-

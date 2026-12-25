@@ -1,0 +1,15 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType><TargetFramework>net10.0-windows</TargetFramework>
+    <Version>1.0.7</Version>
+    <UseWPF>true</UseWPF><UseWindowsForms>true</UseWindowsForms><EnableWindowsTargeting>true</EnableWindowsTargeting>
+    <ImplicitUsings>disable</ImplicitUsings><Nullable>enable</Nullable><ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- WPF owns process DPI awareness; WinForms is only used for the tray and screen enumeration. -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../BlinkReminder.Core/BlinkReminder.Core.csproj" />
+    <Content Include="../../shared/Sprites/*.png" Link="Sprites/%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../../shared/quotes.json" Link="quotes.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>

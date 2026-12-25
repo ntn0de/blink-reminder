@@ -1,7 +1,7 @@
 # BlinkReminder
 
 ## Overview
-BlinkReminder is a native macOS menu bar application designed to reduce eye strain by reminding users to blink and look away from their screens periodically.
+BlinkReminder is a native macOS menu bar and Windows tray application designed to reduce eye strain by reminding users to blink and look away from their screens periodically. macOS source and scripts live in `macos/`; Windows C#/.NET 10 WPF projects live in `windows/`. Both use `shared/quotes.json` and `shared/Sprites/`. See `docs/feature-parity.md` for Windows limitations and the validation checklist.
 
 ## Features
 - **Menu Bar Utility:** Runs quietly in the background with a menu bar icon.
@@ -15,7 +15,9 @@ BlinkReminder is a native macOS menu bar application designed to reduce eye stra
 ## Tech Stack
 - **Language:** Swift
 - **Frameworks:** SwiftUI, AppKit, UserNotifications
-- **Build System:** Shell script (`build.sh`) using `swiftc`.
+- **Build System:** Shell script (`macos/build.sh`) using `swiftc`; root `build.sh` and `dist.sh` remain compatibility entry points.
+- **Windows:** C# / .NET 10 WPF + WinForms tray; build with `dotnet publish windows/BlinkReminder -c Release -r win-x64 --self-contained true`.
+- **Tests:** `python3 -m unittest discover -s tests -v`, `dotnet run --project windows/BlinkReminder.SelfTests`, and Windows-only `dotnet run --project windows/BlinkReminder.WindowsTests`.
 
 ## Build & Run
 
@@ -40,7 +42,7 @@ brew update && brew upgrade --cask blink-reminder
 
 ## Release Protocol & Versioning
 **Agent Instruction:** When the user requests a new app version (e.g., "Update to 1.0.3"), you must update the version in the following files:
-1.  **`build.sh`**: Update the default `VERSION` variable.
+1.  **`macos/build.sh` and `macos/dist.sh`**: Update the default `VERSION` / version argument.
     ```bash
     VERSION="${1:-1.0.3}"
     ```
@@ -48,9 +50,10 @@ brew update && brew upgrade --cask blink-reminder
     ```ruby
     version "1.0.3"
     ```
-3.  **Docs**: Check if `README.md` or `GEMINI.md` references the specific version and update if necessary.
+3.  **`windows/BlinkReminder/BlinkReminder.csproj`**: Update `<Version>` to match. Tagged release builds override this from the tag.
+4.  **Docs**: Check if `README.md` or `GEMINI.md` references the specific version and update if necessary.
 
-**Note:** The GitHub Action `release.yml` automatically extracts the version from the git tag (e.g., `v1.0.3` -> `1.0.3`) and passes it to `build.sh`.
+**Note:** `release.yml` handles macOS-only `v*` tags and passes the stripped version to `build.sh`. `release-windows.yml` handles Windows-only `windows-v*` tags and strips `windows-v` for the .NET version. Windows-only releases must not use a `v*` tag and must not replace the macOS release as GitHub's Latest.
 
 ## Recent Changes
 - Updated menu bar to display app version (e.g., "Blink Reminder v1.0.2").

@@ -1,0 +1,68 @@
+name: Windows Release
+
+on:
+  push:
+    tags:
+      - 'windows-v*'
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Run scheduling and settings checks
+        run: dotnet run --project windows/BlinkReminder.SelfTests --configuration Release
+      - name: Run native Windows smoke tests
+        run: dotnet run --project windows/BlinkReminder.WindowsTests --configuration Release
+      - name: Build and package Windows application
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME -replace '^windows-v', ''
+          dotnet publish windows/BlinkReminder -c Release -r win-x64 --self-contained true -p:Version=$version -o windows/artifacts/win-x64
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path windows/artifacts/win-x64/* -DestinationPath BlinkReminder-windows-x64.zip
+          $hash = (Get-FileHash BlinkReminder-windows-x64.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  BlinkReminder-windows-x64.zip" | Set-Content BlinkReminder-windows-x64.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-release
+          path: |
+            BlinkReminder-windows-x64.zip
+            BlinkReminder-windows-x64.sha256
+
+  release:
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-release
+          path: release
+      - uses: softprops/action-gh-release@v2
+        with:
+          name: BlinkReminder for Windows ${{ github.ref_name }}
+          files: release/*
+          make_latest: false
+          body: |
+            ## BlinkReminder for Windows
+
+            Download `BlinkReminder-windows-x64.zip`, extract the entire folder, and run `BlinkReminder.exe`. No separate .NET installation is needed.
+
+            - 20-second multi-monitor breaks, notification mode, pauses, and skip limits.
+            - Optional English, Hindi, and Nepali quotes.
+            - Optional small characters walking across the primary taskbar; Off by default for new settings.
+            - Settings and launch-at-login controls in the notification-area menu.
+
+            The executable is unsigned, so Windows SmartScreen may show a warning. Camera auto-pause is experimental and off by default. Windows CI runs native smoke tests; mixed-DPI layouts and real conferencing apps still need manual verification.
+
+            A SHA256 checksum is included. This release contains Windows only; the existing macOS release and Homebrew cask are unchanged.
+          draft: false
+          prerelease: false

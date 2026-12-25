@@ -1,7 +1,12 @@
 BlinkReminder.app/
 .DS_Store
 *.png
-!Resources/Sprites/*.png
+!shared/Sprites/*.png
+**/bin/
+**/obj/
+__pycache__/
+windows/artifacts/
+BlinkReminder.zip
 *.icns
 BlinkReminder.iconset/
 app.log

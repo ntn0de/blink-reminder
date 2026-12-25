@@ -1,0 +1,37 @@
+name: Build and test
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: python3 -m unittest discover -s tests -v
+      - run: ./build.sh
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - run: dotnet run --project windows/BlinkReminder.SelfTests --configuration Release
+      - name: Run native Windows smoke tests
+        run: dotnet run --project windows/BlinkReminder.WindowsTests --configuration Release
+      - name: Build self-contained Windows app
+        run: dotnet publish windows/BlinkReminder -c Release -r win-x64 --self-contained true -o windows/artifacts/win-x64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BlinkReminder-windows-x64
+          path: windows/artifacts/win-x64/
